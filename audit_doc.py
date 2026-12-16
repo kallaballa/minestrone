@@ -22,6 +22,7 @@ Run: python3 audit_doc.py [--skip-mutants] [--skip-coverage]
 from __future__ import annotations
 
 import ast
+import json
 import re
 import subprocess
 import sys
@@ -127,6 +128,7 @@ def main() -> int:
         "storage/cost": "StorageCostTests", "export": "ExportTests",
         "DDL": "DDLTests", "SQLite integration": "SQLiteIntegrationTests",
         "downsouper import": "DownsouperImportTests", "audit hardening": "AuditHardeningTests",
+        "report data": "ReportDataTests",
     }
     ok_c, detail_c = True, ""
     if mC:
@@ -160,30 +162,39 @@ def main() -> int:
     # ---- 6. Dash hygiene ----
     check("no em/en dashes in doc", "\u2014" not in doc and "\u2013" not in doc)
 
-    # ---- 7. Headline figures vs model ----
-    year1 = spec.monthly_cost(10_000, 150_000, 12, split_app_db=False)
-    peak = spec.monthly_cost(70_000, 1_000_000, 15, split_app_db=True)
-    stress = spec.monthly_cost(250_000, 2_500_000, 15, split_app_db=True)
-    for label, c in (("year-1", year1), ("soup peak", peak), ("stress", stress)):
-        check(f"doc cites computed total {label} ({c['total_eur']:.2f})",
-              f"{c['total_eur']:.2f}" in doc)
-    check("doc cites EUR/user figures",
-          all(f"{c['eur_per_user_month']}" in doc for c in (year1, peak, stress)))
-    check("doc cites vs-soup-2020 pct",
-          all(f"{c['vs_soup_2020_pct']}%" in doc for c in (year1, peak, stress)))
-    for n in (10_000, 70_000, 250_000):
-        sm = spec.storage_model(n)
-        check(f"doc cites storage posts for {n} users ({sm['total_posts']})",
-              f"{sm['total_posts']:,}" in doc)
-        check(f"doc cites storage media for {n} users ({sm['media_gb']})",
-              f"{sm['media_gb']}" in doc)
-        check(f"doc cites storage db for {n} users ({sm['db_gb']})",
-              f"{sm['db_gb']}" in doc)
-    check("doc cites upload limit 10,485,760", "10,485,760" in doc)
-    check("doc cites DOM 645,030", "645,030" in doc)
-    check("doc cites DOM 1,800", "1,800" in doc)
-    check("doc cites export 7.60 GiB / 2.6 min",
-          "7.60 GiB" in doc and "2.6 min" in doc)
+    # ---- 7. Headline figures vs model (single source: report_data) ----
+    data = spec.report_data()
+    cost_rows = {row["key"]: row for row in data["cost"]}
+    m112 = re.search(r"### 11\.2.*?\n(.*?)\n\n\*\*Reading", doc, re.DOTALL)
+    region_112 = m112.group(1) if m112 else ""
+    for key, label in (("year-1", "year-1"), ("soup-peak", "soup peak"),
+                       ("stress-250k", "stress")):
+        c = cost_rows[key]
+        total_s = f"{c['total_eur']:.2f}"
+        check(f"doc cites computed total {label} ({total_s})",
+              f"**{total_s}**" in doc,
+              f"bold total {total_s} missing from the 11.2 table")
+    check("doc cites EUR/user figures inside 11.2",
+          all(f"{cost_rows[k]['eur_per_user_month']}" in region_112
+              for k in ("year-1", "soup-peak", "stress-250k")))
+    check("doc cites vs-soup-2020 pct inside 11.2",
+          all(f"{cost_rows[k]['vs_soup_2020_pct']}%" in region_112
+              for k in ("year-1", "soup-peak", "stress-250k")))
+    for row in data["storage"]:
+        check(f"doc cites storage posts for {row['users']} users ({row['total_posts']})",
+              f"{row['total_posts']:,}" in doc)
+        check(f"doc cites storage media for {row['users']} users ({row['media_gb']})",
+              f"{row['media_gb']}" in doc)
+        check(f"doc cites storage db for {row['users']} users ({row['db_gb']})",
+              f"{row['db_gb']}" in doc)
+    check("doc cites upload limit 10,485,760 bytes",
+          "10,485,760 bytes" in doc)
+    check("doc cites DOM 645,030 (table row or appendix)",
+          re.search(r"\|\s*645,030\s*\||645,030 DOM nodes", doc) is not None)
+    check("doc cites DOM window 1,800 (0.28%) (table row or appendix)",
+          re.search(r"1,800 DOM nodes \(0\.28%\)|\|\s*1,800 \(0\.28%\)\s*\|", doc) is not None)
+    check("doc cites export 7.60 GiB in 2.6 minutes",
+          "7.60 GiB in 2.6 minutes" in doc)
     appg_pos = doc.find("### Appendix G:")
     normative = doc[:appg_pos] if appg_pos >= 0 else doc
     chain_ms = set(re.findall(r"0\.01\d ms", normative))
@@ -197,10 +208,9 @@ def main() -> int:
           f"doc says {m73.group(1) if m73 else '?'} vs {census['EmailClassifierTests']}")
 
     # ---- 8. Cost breakdown sums ----
-    m112 = re.search(r"### 11\.2.*?\n(.*?)\n\n\*\*Reading", doc, re.DOTALL)
     ok_sum, detail_sum = True, ""
     if m112:
-        rows112 = re.findall(r"\|[^|]+\|\s*\*{0,2}(\d+\.\d+)\*{0,2}\s*\|([^|]+)\|[^|]+\|[^|]+\|", m112.group(1))
+        rows112 = re.findall(r"\|[^|]+\|\s*\*{0,2}(\d+\.\d+)\*{0,2}\s*\|([^|]+)\|[^|]+\|[^|]+\|", region_112)
         if len(rows112) != 3:
             ok_sum, detail_sum = False, f"expected 3 cost rows, got {len(rows112)}"
         for total_s, breakdown in rows112:
@@ -222,7 +232,8 @@ def main() -> int:
           set(listed_map) == set(mutant_ids)
           and all(listed_map[m["id"]] == m["name"] for m in spec.MUTANTS if m["id"] in listed_map),
           f"doc {sorted(listed_map)} vs spec {sorted(mutant_ids)}")
-    check("doc claims 13/13 mutation gate", "13/13" in doc)
+    check("doc claims 13/13 mutation gate near the word gate",
+          re.search(r"gate[^.;]{0,120}13/13|13/13[^.;]{0,120}gate", doc) is not None)
     if not skip_mutants:
         proc = subprocess.run([sys.executable, "soup_pp_spec.py", "--mutants"],
                               capture_output=True, text=True, timeout=600)
@@ -349,6 +360,11 @@ def check_cli_modes(doc):
                            capture_output=True, text=True, timeout=120)
     check("CLI --report prints the model tables",
           proc.returncode == 0 and proc.stdout == spec.report() + "\n")
+    proc = subprocess.run([sys.executable, "soup_pp_spec.py", "--json"],
+                          capture_output=True, text=True, timeout=120)
+    check("CLI --json emits the structured model",
+          proc.returncode == 0 and json.loads(proc.stdout) == spec.report_data(),
+          proc.stderr[-300:])
     proc = subprocess.run([sys.executable, "soup_pp_spec.py", "--bench"],
                            capture_output=True, text=True, timeout=300)
     b = proc.stdout
