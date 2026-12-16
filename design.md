@@ -1,7 +1,7 @@
 # soup++: Full Design Document
 
 **Working title.** Version 1.2, December 2026 (v1.0 and v1.1 audited; see Appendices G and H). Status: design complete, implementation not started.
-**Companion artifact:** the executable specification `soup++ spec` (code canvas), a single stdlib-only Python module containing every deterministic core of this design plus a 92-test verification suite. Every claim in this document that can be computed, parsed, or executed is verified there; sections cite the verifying tests. Run `python3 soup_pp_spec.py` (tests), `--report` (model tables), `--bench` (benchmarks), `--mutants` (mutation gate).
+**Companion artifact:** the executable specification `soup++ spec` (code canvas), a single stdlib-only Python module containing every deterministic core of this design plus a 97-test verification suite. Every claim in this document that can be computed, parsed, or executed is verified there; sections cite the verifying tests. Run `python3 soup_pp_spec.py` (tests), `--report` (model tables), `--json` (structured model data), `--bench` (benchmarks), `--mutants` (mutation gate).
 **Sibling artifact:** "Soup.io (2007-2020): Feature Specification and Historical Research" (research canvas) documents the historical evidence base; this document builds on it and cites it as [Research].
 
 ---
@@ -18,12 +18,15 @@ Determinism is enforced by the executable spec, not by prose. Three modes:
 
 | Mode | Command | Purpose |
 |---|---|---|
-| Tests | `python3 soup_pp_spec.py` | 92 unit + integration tests over every deterministic core |
+| Tests | `python3 soup_pp_spec.py` | 97 unit + integration tests over every deterministic core |
 | Report | `python3 soup_pp_spec.py --report` | Reproduce all capacity, storage, and cost tables in this doc |
 | Bench | `python3 soup_pp_spec.py --bench` | Reproduce the pagination, DOM, and chain benchmarks |
 | Mutants | `python3 soup_pp_spec.py --mutants` | Mutation gate: apply the 13 mutants, require every one to be killed |
+| JSON | `python3 soup_pp_spec.py --json` | Machine-readable model tables (`report_data`), consumed by the audit harness and future tooling |
 
-Determinism is additionally enforced by three audit instruments (Appendices G and H): **mutation testing** (13 targeted mutants of the spec must each be killed by the suite; the gate is executable as `--mutants`, and it stands at 13/13, with every kill attributed to a domain test), **coverage measurement** (96.3% of 1016 AST-executable lines; the remainder is CLI dispatch and the gate-only skip branch, exercised by the audit harness via subprocess), and a **document audit script** (Appendix H) that checks every headline figure, cost-breakdown sum, cross-reference, test census, and appendix against the live spec output on every run.
+The model scenarios are defined exactly once in the spec (`SCENARIOS`) and every table, the JSON mode, and the document audit harness render from the same structured output (`report_data`), so a scenario cannot silently diverge between document and model.
+
+Determinism is additionally enforced by three audit instruments (Appendices G and H): **mutation testing** (13 targeted mutants of the spec must each be killed by the suite; the gate is executable as `--mutants`, and it stands at 13/13, with every kill attributed to a domain test), **coverage measurement** (96.2% of 1074 AST-executable lines; the remainder is CLI dispatch and the gate-only skip branch, exercised by the audit harness via subprocess), and a **document audit script** (Appendix H) that checks every headline figure, cost-breakdown sum, cross-reference, test census, and appendix against the live spec output on every run.
 
 The suite earned its keep twice over. During drafting it caught: (a) an off-by-one in the keyset cursor that silently dropped one post per page boundary, (b) a contradiction in soup.io's own API documentation (its tag example violates its tag rule, see 7.4), and (c) a storage model overflow showing single-box backups break at about 250k users, which changed the backup design (10.1). During the v1.0 audit it caught: (d) the downsouper importer emitting contract-violating bodies for link/video/audio posts, (e) the DDL validator ignoring all 15 column-level foreign keys, and (f) an anonymous viewer being allowed to "repost". During the v1.2 audit (Appendix H) it caught an unpriced backup layer, a topology/cost contradiction, an unimplementable mutation gate, and importer holes. Each fix is regression-pinned by a test.
 
@@ -421,7 +424,7 @@ Priced components: Hetzner CX33 EUR 8.99 / CX43 EUR 16.49 (incl. IPv4, [June 202
 |---|---|---|---|---|
 | year-1 (10k) | **32.28** | app 8.99, backups 1.80, R2 14.09, box 3.20, second-provider box 3.20, domain 1.00 | 0.0032 | 0.3% |
 | soup peak (70k) | **185.60** | app+db 32.98, backups 6.60, R2 103.42, box 20.80, second-provider box 20.80, domain 1.00 | 0.0027 | 1.9% |
-| stress (250k) | 557.81 | app+db 32.98, backups 6.60, R2 354.83, box 81.20, second-provider box 81.20, domain 1.00 | 0.0022 | 5.6% |
+| stress (250k) | **557.81** | app+db 32.98, backups 6.60, R2 354.83, box 81.20, second-provider box 81.20, domain 1.00 | 0.0022 | 5.6% |
 
 **Reading:** soup.io spent about EUR 0.14 per active user per month and died of it; soup++ budgets EUR 0.003, a 44x reduction, with the same workload profile. The budget ceiling is enforced in practice by a cost alert at 150% of the modeled figure for the current user count, and by the association's books being public (15.1). The stress row shows where money goes at scale (media serving in R2, 64%), which is also the line item patron funding should reference. Since v1.2 the model prices the non-negotiable second-jurisdiction backup (10.1) instead of assuming donated infrastructure; the totals are pinned to the cent by `test_costs_pinned_exact`, and the second box by `test_second_backup_priced`.
 
@@ -446,7 +449,7 @@ Priced components: Hetzner CX33 EUR 8.99 / CX43 EUR 16.49 (incl. IPv4, [June 202
 
 ### 13.1 The pyramid
 
-1. **Executable spec (92 tests, about 1 s):** every deterministic core: post contracts, email classification, cursor codec, feed stability, attribution, privacy matrix, windowing, tag parsing, DDL consistency (including column-level FKs), mirror drift, downsouper import (strict and report mode), plus the audit-hardening class: boundary cases, error branches, exact-pinned cost values, mutant definitions, and seeded property tests (cursor roundtrip, keyset walks, windowing invariants, tag roundtrip). Runs on every commit and pre-merge.
+1. **Executable spec (97 tests, about 1 s):** every deterministic core: post contracts, email classification, cursor codec, feed stability, attribution, privacy matrix, windowing, tag parsing, DDL consistency (including column-level FKs), mirror drift, downsouper import (strict and report mode), plus the audit-hardening class: boundary cases, error branches, exact-pinned cost values, mutant definitions, and seeded property tests (cursor roundtrip, keyset walks, windowing invariants, tag roundtrip). Runs on every commit and pre-merge.
 1b. **Mutation gate (audit instrument):** `python3 soup_pp_spec.py --mutants` applies the 13 mutants of Appendix G to the source and requires each to make the suite fail; a kill only counts when the mutated module imports and the suite actually runs and fails. The gate must stay at 13/13; a surviving mutant means a new test is owed before merge.
 2. **Integration (CI, minutes):** Django tests over views, privacy enforcement, moderation flows, API contract (the examples in section 8 double as fixtures), against real Postgres and MinIO in compose.
 3. **End-to-end (nightly):** browser script walks a seeded soup: scroll 50 pages, repost, react, filter, export, import the export into a fresh instance, diff.
@@ -573,9 +576,9 @@ chain walk: 0.016 ms, 21 posts traversed
 
 Timings are machine-dependent (this is one reference run); the structural claims are not: the keyset column is constant across depths and runs, and the DOM window size is exact. The audit harness asserts both invariants on every run.
 
-### Appendix C: Spec test inventory (92 tests, all green)
+### Appendix C: Spec test inventory (97 tests, all green)
 
-Post contracts (8), email classification (10), cursor codec (2), feed pagination (3), attribution (7), privacy (2), windowing (5), tag parsing (5), API examples (3), traffic (2), storage/cost (6), export (2), DDL (4), SQLite integration (3), downsouper import (7), audit hardening (23). The census is recomputed by the document audit script on every run and asserted against this list.
+Post contracts (8), email classification (10), cursor codec (2), feed pagination (3), attribution (7), privacy (2), windowing (5), tag parsing (5), API examples (3), traffic (2), storage/cost (6), export (2), DDL (4), SQLite integration (3), downsouper import (7), audit hardening (23), report data (5). The census is recomputed by the document audit script on every run and asserted against this list.
 
 ### Appendix D: Historical sources
 
@@ -655,4 +658,4 @@ Findings and resolutions:
 | H13 | note | R3 cited an R2 storage class, which R2 does not offer | reworded to a documented exit to Hetzner Object Storage |
 | H14 | note | the first v1.2 implementation of the mutation gate counted crashes as kills (a harness SyntaxError vacuously killed all 13 mutants in under a second), and the gate's own anchor self-check killed every mutant self-referentially, masking weak domain coverage | the gate only counts a kill when the mutated module imports and the suite runs and fails; the anchor self-check skips itself inside gate runs; every kill is now attributed to a named domain test and re-verified |
 
-Mutation gate: 13/13 killed, every kill attributed to a domain test. Coverage: 96.3% of 1016 AST-executable lines; the remainder is CLI dispatch (the `--report`/`--bench`/`--mutants` entry points) and the gate-only skip branch, exercised via subprocess by the audit harness. Tests: 92 (from 83), about 1 second. Document audit: all checks green, including verbatim Appendix A equality, exact breakdown sums, and census equality with Appendix C.
+Mutation gate: 13/13 killed, every kill attributed to a domain test. Coverage: 96.2% of 1074 AST-executable lines; the remainder is CLI dispatch (the `--report`/`--json`/`--bench`/`--mutants` entry points) and the gate-only skip branch, exercised via subprocess by the audit harness. Tests: 97, about 1 second. Document audit: all checks green, including verbatim Appendix A equality, exact breakdown sums, and census equality with Appendix C.

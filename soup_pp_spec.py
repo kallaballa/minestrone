@@ -6,6 +6,7 @@ by the unittest suite at the bottom. Run:
 
     python3 soup_pp_spec.py            # run all spec tests
     python3 soup_pp_spec.py --report   # print computed model tables (doc appendix)
+    python3 soup_pp_spec.py --json     # emit the computed model tables as JSON
     python3 soup_pp_spec.py --bench    # run design-decision benchmarks (doc appendix)
     python3 soup_pp_spec.py --mutants  # mutation gate: 13 mutants, all must be killed
 
@@ -33,6 +34,7 @@ Historical anchors used by the models (sources in the design document):
 from __future__ import annotations
 
 import base64
+import json
 import math
 import os
 import random
@@ -1949,6 +1951,59 @@ class AuditHardeningTests(unittest.TestCase):
             self.assertEqual(parse_tags(", ".join(tags)), tags)
 
 
+class ReportDataTests(unittest.TestCase):
+    """The structured model output is the single source for report(),
+    --json, and the document audit harness. It must stay pinned to the
+    underlying model functions and to the exact figures the doc publishes
+    (doc Appendix A is verbatim report() output)."""
+
+    def test_cost_rows_match_monthly_cost(self):
+        rows = {r["key"]: r for r in report_data()["cost"]}
+        for s in [s for s in SCENARIOS if not s.traffic_only]:
+            row = rows[s.key]
+            c = monthly_cost(s.users, s.visits_per_month, s.pv_per_visit, s.split_app_db)
+            self.assertEqual(row["total_eur"], c["total_eur"], s.key)
+            self.assertEqual(row["r2_total_eur"], round(
+                c["r2_storage_eur"] + c["r2_reads_eur"] + c["r2_writes_eur"], 2))
+
+    def test_scenarios_pinned(self):
+        self.assertEqual([s.key for s in SCENARIOS],
+                         ["year-1", "soup-peak", "soup-peak-10x", "stress-250k"])
+        data = report_data()
+        self.assertEqual({r["key"] for r in data["traffic"]},
+                         {"year-1", "soup-peak", "soup-peak-10x"})
+        self.assertEqual([r["key"] for r in data["storage"]],
+                         ["year-1", "soup-peak", "stress-250k"])
+        totals = {r["key"]: r["total_eur"] for r in data["cost"]}
+        self.assertEqual(totals, {"year-1": 32.28, "soup-peak": 185.60,
+                                  "stress-250k": 557.81})
+        users = {r["key"]: r["users"] for r in data["storage"]}
+        self.assertEqual(users, {"year-1": 10_000, "soup-peak": 70_000,
+                                 "stress-250k": 250_000})
+
+    def test_ten_x_traffic_row_is_peak_scaled(self):
+        rows = {r["key"]: r for r in report_data()["traffic"]}
+        self.assertLess(abs(rows["soup-peak-10x"]["avg_rps"]
+                            - 10 * rows["soup-peak"]["avg_rps"]), 0.1)
+        self.assertLess(abs(rows["soup-peak-10x"]["peak_rps"]
+                            - 10 * rows["soup-peak"]["peak_rps"]), 0.1)
+
+    def test_report_renders_every_scenario_figure(self):
+        r = report()
+        for row in report_data()["cost"]:
+            self.assertIn(f"{row['total_eur']:.2f}", r)
+        for row in report_data()["storage"]:
+            self.assertIn(str(row["total_posts"]), r)
+        self.assertIn("7.60 GiB", r)
+
+    def test_json_mode_roundtrip(self):
+        import subprocess
+        proc = subprocess.run([sys.executable, os.path.abspath(__file__), "--json"],
+                              capture_output=True, text=True, timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-300:])
+        self.assertEqual(json.loads(proc.stdout), report_data())
+
+
 class DownsouperImportTests(unittest.TestCase):
     def test_real_fixtures(self):
         posts = import_downsouper(DOWNSOUPER_FIXTURE)
@@ -2150,47 +2205,97 @@ def bench(n: int = 200_000, chain_depth: int = 20) -> str:
     return "\n".join(lines)
 
 
+@dataclass(frozen=True)
+class Scenario:
+    """One loaded/priced scenario of the capacity and cost model.
+
+    The single source of truth for the traffic, storage, and cost tables:
+    `report_data()`, `report()`, the `--json` mode, and the document audit
+    harness all consume SCENARIOS, never re-declared literals. A scenario
+    that exists here but not in the document (or vice versa) must be a
+    reviewed decision, not an unnoticed drift; this is the failure class
+    the v1.0/v1.2 audits kept catching (doc Appendix G D3, Appendix H H8).
+    """
+
+    key: str
+    label: str
+    cost_label: str
+    users: int
+    visits_per_month: int
+    pv_per_visit: float
+    workers: int
+    split_app_db: bool
+    traffic_only: bool = False
+    cost_only: bool = False
+
+
+SCENARIOS: list[Scenario] = [
+    Scenario("year-1", "year-1 (10k users)", "year-1",
+             10_000, 150_000, 12, 4, split_app_db=False),
+    Scenario("soup-peak", "soup-peak (70k active)", "soup-peak",
+             70_000, 1_000_000, 15, 16, split_app_db=True),
+    Scenario("soup-peak-10x", "10x soup-peak", "",
+             70_000, 10_000_000, 15, 16, split_app_db=True, traffic_only=True),
+    Scenario("stress-250k", "stress 250k", "stress 250k",
+             250_000, 2_500_000, 15, 16, split_app_db=True, cost_only=True),
+]
+
+
+def report_data() -> dict:
+    """Structured model tables (deterministic, seed=42).
+
+    `report()` renders this for humans, `--json` emits it for tooling, and
+    the document audit harness recomputes every headline figure from it.
+    Consumers must use this structure, not parse the formatted strings.
+    """
+    data: dict[str, list] = {"traffic": [], "storage": [], "cost": [], "export": []}
+    for s in [s for s in SCENARIOS if not s.cost_only]:
+        m = traffic_model(s.visits_per_month, s.pv_per_visit, peak_factor=10,
+                          workers=s.workers, render_seconds=0.05)
+        data["traffic"].append({"key": s.key, "label": s.label, **m})
+    for s in [s for s in SCENARIOS if not s.traffic_only]:
+        data["storage"].append({"key": s.key, **storage_model(s.users)})
+    for s in [s for s in SCENARIOS if not s.traffic_only]:
+        c = monthly_cost(s.users, s.visits_per_month, s.pv_per_visit, s.split_app_db)
+        r2_total = round(c["r2_storage_eur"] + c["r2_reads_eur"] + c["r2_writes_eur"], 2)
+        data["cost"].append({"key": s.key, "label": s.cost_label,
+                            "r2_total_eur": r2_total, **c})
+    e = export_estimate(21_501)
+    data["export"].append({"key": "heavy-user", "label": "heavy user (21.5k)", **e})
+    return data
+
+
 def report() -> str:
+    d = report_data()
     lines = []
     lines.append("== soup++ computed model tables (deterministic, seed=42) ==")
     lines.append("\n-- Traffic / capacity --")
-    for label, visits, pv, workers in [
-        ("year-1 (10k users)", 150_000, 12, 4),
-        ("soup-peak (70k active)", 1_000_000, 15, 16),
-        ("10x soup-peak", 10_000_000, 15, 16),
-    ]:
-        m = traffic_model(visits, pv, peak_factor=10, workers=workers, render_seconds=0.05)
-        lines.append(f"{label:28s} avg {m['avg_rps']:>6} rps, peak {m['peak_rps']:>6} rps, "
-                     f"capacity {m['capacity_rps']:>5} rps, headroom x{m['headroom']}")
+    for row in d["traffic"]:
+        lines.append(f"{row['label']:28s} avg {row['avg_rps']:>6} rps, peak {row['peak_rps']:>6} rps, "
+                     f"capacity {row['capacity_rps']:>5} rps, headroom x{row['headroom']}")
     lines.append("\n-- Storage (lognormal, median 80 posts, sigma 1.5, cap 50k) --")
-    for n in (10_000, 70_000, 250_000):
-        sm = storage_model(n)
-        lines.append(f"{n:>7d} users: {sm['total_posts']:>10d} posts, p99 {sm['p99_posts']:>6d}, "
-                     f"media {sm['media_gb']:>9.1f} GiB, db {sm['db_gb']:>7.1f} GiB")
+    for row in d["storage"]:
+        lines.append(f"{row['users']:>7d} users: {row['total_posts']:>10d} posts, p99 {row['p99_posts']:>6d}, "
+                     f"media {row['media_gb']:>9.1f} GiB, db {row['db_gb']:>7.1f} GiB")
     lines.append("\n-- Monthly cost (EUR excl. VAT, Dec 2026 prices) --")
-    for label, n, visits, pv, split in [
-        ("year-1", 10_000, 150_000, 12, False),
-        ("soup-peak", 70_000, 1_000_000, 15, True),
-        ("stress 250k", 250_000, 2_500_000, 15, True),
-    ]:
-        c = monthly_cost(n, visits, pv, split)
-        r2_total = c['r2_storage_eur'] + c['r2_reads_eur'] + c['r2_writes_eur']
-        lines.append(f"{label:12s} total EUR {c['total_eur']:>7.2f} "
-                     f"(app {c['app_vm_eur']}, db {c['db_vm_eur']}, backups {c['hetzner_backups_eur']}, "
-                     f"r2 {r2_total:.2f}, box {c['storage_box_eur']} [{c['storage_box_tier']}] "
-                     f"+ {c['second_provider_box_eur']} second-provider, domain {c['domain_eur']}, "
-                     f"EUR/user {c['eur_per_user_month']}, {c['vs_soup_2020_pct']}% of soup 2020)")
+    for row in d["cost"]:
+        lines.append(f"{row['label']:12s} total EUR {row['total_eur']:>7.2f} "
+                     f"(app {row['app_vm_eur']}, db {row['db_vm_eur']}, backups {row['hetzner_backups_eur']}, "
+                     f"r2 {row['r2_total_eur']:.2f}, box {row['storage_box_eur']} [{row['storage_box_tier']}] "
+                     f"+ {row['second_provider_box_eur']} second-provider, domain {row['domain_eur']}, "
+                     f"EUR/user {row['eur_per_user_month']}, {row['vs_soup_2020_pct']}% of soup 2020)")
     lines.append("\n-- Export --")
-    for label, posts in [("heavy user (21.5k)", 21_501), ("soup-peak total (see storage)", 0)]:
-        if posts:
-            e = export_estimate(posts)
-            lines.append(f"{label:28s} {e['total_gb']:.2f} GiB, {e['minutes_at_throughput']} min at 50 MB/s")
+    for row in d["export"]:
+        lines.append(f"{row['label']:28s} {row['total_gb']:.2f} GiB, {row['minutes_at_throughput']} min at 50 MB/s")
     return "\n".join(lines)
 
 
 def main() -> int:
     if "--report" in sys.argv:
         print(report())
+        return 0
+    if "--json" in sys.argv:
+        print(json.dumps(report_data(), indent=2))
         return 0
     if "--bench" in sys.argv:
         print(bench())
