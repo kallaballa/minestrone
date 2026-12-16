@@ -17,10 +17,13 @@ else
     python3 soup_pp_spec.py --mutants
 fi
 
-echo "== gate 3: document audit =="
+echo "== gate 3: document generator drift check =="
+python3 generate_doc.py --check
+
+echo "== gate 4: document audit =="
 python3 audit_doc.py
 
-echo "== gate 4: model tables reproducible and structured output well-formed =="
+echo "== gate 5: model tables reproducible and structured output well-formed =="
 python3 soup_pp_spec.py --report > /dev/null
 python3 soup_pp_spec.py --json | python3 -c "import json,sys; json.load(sys.stdin)"
 
