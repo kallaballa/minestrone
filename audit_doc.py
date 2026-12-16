@@ -31,6 +31,9 @@ from collections import Counter
 
 sys.path.insert(0, ".")
 import soup_pp_spec as spec  # noqa: E402
+from generate_doc import CLASS_LABELS  # noqa: E402
+
+name_map = CLASS_LABELS
 
 DOC = "design.md"
 FAILURES: list[str] = []
@@ -119,17 +122,6 @@ def main() -> int:
           f"13.1 says {m131.group(1) if m131 else '?'} vs {total}")
 
     mC = re.search(r"### Appendix C:.*?\n\n(.*)", doc, re.DOTALL)
-    name_map = {
-        "Post contracts": "PostContractTests", "email classification": "EmailClassifierTests",
-        "cursor codec": "CursorTests", "feed pagination": "FeedPaginationTests",
-        "attribution": "AttributionTests", "privacy": "PrivacyTests",
-        "windowing": "WindowingTests", "tag parsing": "TagParsingTests",
-        "API examples": "ApiExampleTests", "traffic": "TrafficModelTests",
-        "storage/cost": "StorageCostTests", "export": "ExportTests",
-        "DDL": "DDLTests", "SQLite integration": "SQLiteIntegrationTests",
-        "downsouper import": "DownsouperImportTests", "audit hardening": "AuditHardeningTests",
-        "report data": "ReportDataTests",
-    }
     ok_c, detail_c = True, ""
     if mC:
         inv = re.findall(r"([A-Za-z/ ]+?) \((\d+)\)", mC.group(1))

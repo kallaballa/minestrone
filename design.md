@@ -24,7 +24,7 @@ Determinism is enforced by the executable spec, not by prose. Three modes:
 | Mutants | `python3 soup_pp_spec.py --mutants` | Mutation gate: apply the 13 mutants, require every one to be killed |
 | JSON | `python3 soup_pp_spec.py --json` | Machine-readable model tables (`report_data`), consumed by the audit harness and future tooling |
 
-The model scenarios are defined exactly once in the spec (`SCENARIOS`) and every table, the JSON mode, and the document audit harness render from the same structured output (`report_data`), so a scenario cannot silently diverge between document and model.
+The model scenarios are defined exactly once in the spec (`SCENARIOS`) and every table, the JSON mode, and the document audit harness render from the same structured output (`report_data`), so a scenario cannot silently diverge between document and model. A document generator (`generate_doc.py`) rewrites the computed regions of this document (the 11.2 cost table, Appendix A, the Appendix C census, the Appendix G mutant table) from that same output; `generate_doc.py --check` fails on drift and runs as a local gate.
 
 Determinism is additionally enforced by three audit instruments (Appendices G and H): **mutation testing** (13 targeted mutants of the spec must each be killed by the suite; the gate is executable as `--mutants`, and it stands at 13/13, with every kill attributed to a domain test), **coverage measurement** (96.2% of 1074 AST-executable lines; the remainder is CLI dispatch and the gate-only skip branch, exercised by the audit harness via subprocess), and a **document audit script** (Appendix H) that checks every headline figure, cost-breakdown sum, cross-reference, test census, and appendix against the live spec output on every run.
 
@@ -420,11 +420,13 @@ Seeded lognormal simulation (median 80 posts/user, sigma 1.5, cap 50k, seed 42; 
 
 Priced components: Hetzner CX33 EUR 8.99 / CX43 EUR 16.49 (incl. IPv4, [June 2026 price list](https://trackvps.com/hetzner-cloud-pricing)), Hetzner backups addon +20%, Cloudflare R2 $0.015/GB-month with free egress ([pricing](https://developers.cloudflare.com/r2/pricing/), converted at 0.92 EUR/USD, an assumption to re-check at budgeting), Hetzner Storage Box EUR 3.20-40.60 by tier ([Hetzner](https://www.hetzner.com/storage/storage-box/)) for the backup copy and a second box of the same tier for the second-jurisdiction copy (10.1; a member-hosted NAS is the free fallback, the model prices the paid case), and the domain at EUR 12/year amortised. Every component is shown; each breakdown sums exactly to its total (asserted by the document audit script).
 
+<!-- soup-gen: cost-table -->
 | Scenario | Total | Breakdown | EUR/user/mo | vs soup 2020 |
 |---|---|---|---|---|
 | year-1 (10k) | **32.28** | app 8.99, backups 1.80, R2 14.09, box 3.20, second-provider box 3.20, domain 1.00 | 0.0032 | 0.3% |
 | soup peak (70k) | **185.60** | app+db 32.98, backups 6.60, R2 103.42, box 20.80, second-provider box 20.80, domain 1.00 | 0.0027 | 1.9% |
 | stress (250k) | **557.81** | app+db 32.98, backups 6.60, R2 354.83, box 81.20, second-provider box 81.20, domain 1.00 | 0.0022 | 5.6% |
+<!-- /soup-gen -->
 
 **Reading:** soup.io spent about EUR 0.14 per active user per month and died of it; soup++ budgets EUR 0.003, a 44x reduction, with the same workload profile. The budget ceiling is enforced in practice by a cost alert at 150% of the modeled figure for the current user count, and by the association's books being public (15.1). The stress row shows where money goes at scale (media serving in R2, 64%), which is also the line item patron funding should reference. Since v1.2 the model prices the non-negotiable second-jurisdiction backup (10.1) instead of assuming donated infrastructure; the totals are pinned to the cent by `test_costs_pinned_exact`, and the second box by `test_second_backup_priced`.
 
@@ -534,6 +536,7 @@ EU hosting, data minimization (no tracking pixels, no third-party analytics, ser
 
 ### Appendix A: Computed model output (`--report`, verbatim)
 
+<!-- soup-gen: appendix-a -->
 ```text
 == soup++ computed model tables (deterministic, seed=42) ==
 
@@ -555,6 +558,7 @@ stress 250k  total EUR  557.81 (app 16.49, db 16.49, backups 6.6, r2 354.83, box
 -- Export --
 heavy user (21.5k)           7.60 GiB, 2.6 min at 50 MB/s
 ```
+<!-- /soup-gen -->
 
 ### Appendix B: Benchmark output (`--bench`, reference run)
 
@@ -578,7 +582,9 @@ Timings are machine-dependent (this is one reference run); the structural claims
 
 ### Appendix C: Spec test inventory (97 tests, all green)
 
-Post contracts (8), email classification (10), cursor codec (2), feed pagination (3), attribution (7), privacy (2), windowing (5), tag parsing (5), API examples (3), traffic (2), storage/cost (6), export (2), DDL (4), SQLite integration (3), downsouper import (7), audit hardening (23), report data (5). The census is recomputed by the document audit script on every run and asserted against this list.
+<!-- soup-gen: appendix-c-census -->
+Post contracts (8), email classification (10), cursor codec (2), feed pagination (3), attribution (7), privacy (2), windowing (5), tag parsing (5), API examples (3), traffic (2), storage/cost (6), export (2), DDL (4), SQLite integration (3), downsouper import (7), audit hardening (23), report data (5).
+<!-- /soup-gen --> The census is recomputed by the document audit script on every run and asserted against this list.
 
 ### Appendix D: Historical sources
 
@@ -619,6 +625,7 @@ Mutation results: 12/12 killed at v1.0 audit start for the original mutant set (
 
 **The mutation set (M1-M13).** The gate is executable (`python3 soup_pp_spec.py --mutants`); each mutant is a single uniquely-anchored source change (anchors pinned by `test_mutant_definitions`), and a kill only counts when the mutated module imports and the suite runs and fails. The set is the normative one referenced by 13.1 and 13.4.
 
+<!-- soup-gen: mutant-table -->
 | Mutant | Name | Simulated regression |
 |---|---|---|
 | M1 | keyset-cursor-inclusive | cursor filter < becomes <= (duplicate at every page boundary) |
@@ -634,6 +641,7 @@ Mutation results: 12/12 killed at v1.0 audit start for the original mutant set (
 | M11 | video-host-check-removed | video-site detection removed (YouTube links become link posts) |
 | M12 | quote-source-dropped | importer drops the quote citation |
 | M13 | column-level-fk-unvalidated | DDL validator stops checking column-level REFERENCES foreign keys |
+<!-- /soup-gen -->
 
 ### Appendix H: Audit report (v1.1 -> v1.2)
 
